@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>우리 반 실시간 경매소</title>
+    <!-- Tailwind CSS 로드 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 구글 폰트 (Noto Sans KR) -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <!-- 아이콘 (Lucide Icons) -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- 효과음 라이브러리 (Tone.js) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <style>
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: #f3f4f6;
+            -webkit-tap-highlight-color: transparent;
+        }
+        /* 입찰 시 반짝이는 애니메이션 */
+        @keyframes pulse-highlight {
+            0% { transform: scale(1); background-color: #fef08a; }
+            50% { transform: scale(1.03); background-color: #fde047; }
+            100% { transform: scale(1); background-color: #ffffff; }
+        }
+        .bid-flash {
+            animation: pulse-highlight 0.6s ease-out;
+        }
+        /* 낙찰 축하 애니메이션 */
+        @keyframes bounce-in {
+            0% { transform: scale(0.5); opacity: 0; }
+            70% { transform: scale(1.05); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .winner-modal {
+            animation: bounce-in 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col text-gray-800">
+
+    <!-- 상단 네비게이션 및 모드 전환 바 -->
+    <header class="bg-indigo-600 text-white shadow-md sticky top-0 z-40">
+        <div class="max-w-6xl mx-auto px-4 py-3 flex justify-between items-center">
+            <div class="flex items-center space-x-2">
+                <i data-lucide="gavel" class="w-6 h-6 text-yellow-300"></i>
+                <h1 class="text-lg sm:text-xl font-black tracking-tight">우리 반 실시간 경매소</h1>
+            </div>
+            
+            <!-- 모드 전환 버튼 (테스트 및 실제 사용용) -->
+            <div class="flex bg-indigo-800 rounded-lg p-1 text-xs sm:text-sm font-medium">
+                <button id="btn-mode-student" onclick="switchMode('student')" class="px-3 py-1.5 rounded-md transition-colors bg-white text-indigo-700 shadow-sm">
+                    학생용 (폰)
+                </button>
+                <button id="btn-mode-host" onclick="switchMode('host')" class="px-3 py-1.5 rounded-md transition-colors text-indigo-200 hover:text-white">
+                    선생님 (전광판)
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- 연결 상태 표시줄 -->
+    <div id="status-bar" class="bg-emerald-100 text-emerald-800 text-xs font-medium py-1 px-4 text-center hidden">
+        실시간 경매 서버에 연결되었습니다.
+    </div>
+
+    <!-- 메인 컨텐츠 영역 -->
+    <main class="flex-grow max-w-6xl w-full mx-auto p-4 flex flex-col">
+
+        <!-- ================= 1. 학생용 화면 (모바일 최적화) ================= -->
+        <section id="view-student" class="w-full max-w-md mx-auto flex-grow flex flex-col justify-center">
+            
+            <!-- 닉네임 입장 화면 -->
+            <div id="student-login" class="bg-white rounded-2xl shadow-xl p-6 text-center space-y-6">
+                <div class="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto">
+                    <i data-lucide="ticket" class="w-8 h-8 text-indigo-600"></i>
+                </div>
+                <div>
+                    <h2 class="text-2xl font-bold text-gray-900">경매장 입장하기</h2>
+                    <p class="text-sm text-gray-500 mt-1">번호와 닉네임을 입력해주세요!<br><span class="text-xs text-indigo-500">(예: 12번 떡볶이킬러)</span></p>
+                </div>
+                <div class="space-y-3">
+                    <input type="text" id="input-nickname" placeholder="닉네임 입력 (예: 07번 짱구)" maxlength="15"
+                        class="w-full px-4 py-3 text-center text-lg font-bold border-2 border-gray-200 rounded-xl focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200 outline-none transition">
+                    <button onclick="enterAsStudent()" 
+                        class="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold text-lg rounded-xl shadow-lg transition">
+                        입장하기
+                    </button>
+                </div>
+            </div>
+
+            <!-- 학생 입찰 화면 (입장 후 표시) -->
+            <div id="student-auction" class="hidden space-y-4">
+                <!-- 내 정보 -->
+                <div class="flex justify-between items-center bg-white px-4 py-2.5 rounded-xl shadow-sm">
+                    <div class="flex items-center space-x-2">
+                        <span class="w-2.5 h-2.5 bg-green-500 rounded-full animate-pulse"></span>
+                        <span class="text-sm text-gray-500">참가자:</span>
+                        <span id="display-my-nickname" class="font-bold text-indigo-700"></span>
+                    </div>
+                    <button onclick="changeNickname()" class="text-xs text-gray-400 underline">닉네임 변경</button>
+                </div>
+
+                <!-- 현재 경매 물품 카드 -->
+                <div class="bg-white rounded-2xl shadow-lg overflow-hidden border border-gray-100">
+                    <!-- 상태 뱃지 -->
+                    <div class="bg-gray-900 text-white px-4 py-2 flex justify-between items-center">
+                        <span id="student-status-badge" class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-yellow-400 text-gray-900">대기 중</span>
+                        <span id="student-timer-display" class="text-xs font-black text-amber-300 hidden">⏱️ <span id="student-timer-sec">10</span>초</span>
+                        <span class="text-xs text-gray-300">시작가: <span id="student-start-price">0</span>은</span>
+                    </div>
+                    
+                    <div class="p-5 text-center space-y-3">
+                        <h2 id="student-item-name" class="text-2xl font-black text-gray-900 break-keep">경매 대기 중...</h2>
+                        <p id="student-item-desc" class="text-sm text-gray-600 bg-gray-50 p-3 rounded-xl min-h-[3.5rem] flex items-center justify-center">
+                            선생님이 곧 경매를 시작합니다.
+                        </p>
+
+                        <!-- 현재 최고가 표시 -->
+                        <div class="pt-3 border-t border-gray-100">
+                            <p class="text-xs font-bold text-gray-400 uppercase tracking-wider">현재 최고 입찰가</p>
+                            <div id="student-price-box" class="my-1 p-2 rounded-xl transition-all">
+                                <span id="student-current-price" class="text-4xl font-black text-indigo-600 tracking-tight">0</span>
+                                <span class="text-xl font-bold text-gray-700">은</span>
+                            </div>
+                            <p class="text-sm font-medium text-gray-600">
+                                최고 입찰자: <span id="student-highest-bidder" class="font-bold text-indigo-600">없음</span>
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 입찰 버튼 영역 -->
+                <div id="student-bidding-controls" class="bg-white rounded-2xl shadow-lg p-4 space-y-3">
+                    <p class="text-center text-xs font-bold text-gray-500">빠른 입찰 버튼</p>
+                    <div class="grid grid-cols-3 gap-2">
+                        <button onclick="placeQuickBid(1)" class="py-3 bg-indigo-50 hover:bg-indigo-100 active:scale-95 text-indigo-700 font-bold rounded-xl border border-indigo-200 transition text-sm">
+                            +1은
+                        </button>
+                        <button onclick="placeQuickBid(2)" class="py-3 bg-indigo-50 hover:bg-indigo-100 active:scale-95 text-indigo-700 font-bold rounded-xl border border-indigo-200 transition text-sm">
+                            +2은
+                        </button>
+                        <button onclick="placeQuickBid(5)" class="py-3 bg-indigo-50 hover:bg-indigo-100 active:scale-95 text-indigo-700 font-bold rounded-xl border border-indigo-200 transition text-sm">
+                            +5은
+                        </button>
+                    </div>
+                    
+                    <div class="flex space-x-2 pt-2 border-t border-gray-100">
+                        <input type="number" id="input-custom-bid" placeholder="직접 입력 (은)" step="1"
+                            class="flex-grow px-3 py-2.5 border-2 border-gray-200 rounded-xl font-bold text-right focus:border-indigo-500 outline-none">
+                        <button onclick="placeCustomBid()" 
+                            class="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 text-white font-bold rounded-xl shadow transition whitespace-nowrap">
+                            입찰하기
+                        </button>
+                    </div>
+                    <p id="student-error-msg" class="text-xs text-red-500 font-bold text-center min-h-[1rem]"></p>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= 2. 선생님용 전광판 화면 (PC/TV 최적화) ================= -->
+        <section id="view-host" class="hidden w-full flex-grow grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            <!-- 왼쪽: 대형 전광판 영역 (2칸 차지) -->
+            <div class="lg:col-span-2 flex flex-col space-y-6">
+                <!-- 메인 경매 보드 -->
+                <div class="bg-white rounded-3xl shadow-xl overflow-hidden border-2 border-indigo-100 flex-grow flex flex-col">
+                    <!-- 상단 바 -->
+                    <div class="bg-gray-900 text-white px-6 py-4 flex justify-between items-center">
+                        <div class="flex items-center space-x-3">
+                            <span id="host-status-badge" class="px-4 py-1 rounded-full text-sm font-black bg-gray-600 text-white">대기 중</span>
+                            <span class="text-gray-300 text-sm">시작가: <span id="host-start-price" class="font-bold text-white">0</span>은</span>
+                            <span id="host-timer-display" class="px-3 py-1 rounded-full text-sm font-black bg-amber-500 text-gray-900 hidden animate-pulse">⏱️ <span id="host-timer-sec">10</span>초</span>
+                        </div>
+                        <div class="text-sm text-yellow-300 font-bold flex items-center space-x-2">
+                            <button id="btn-sound-toggle" onclick="toggleSound()" class="px-2.5 py-1 bg-gray-800 hover:bg-gray-700 rounded-lg text-xs text-white flex items-center space-x-1 transition">
+                                <span id="sound-icon">🔊</span>
+                                <span id="sound-text">효과음 켜짐</span>
+                            </button>
+                            <i data-lucide="users" class="w-4 h-4"></i>
+                            <span>실시간 경매 진행 중</span>
+                        </div>
+                    </div>
+
+                    <!-- 물품 정보 및 현재가 -->
+                    <div class="p-8 flex-grow flex flex-col justify-center items-center text-center space-y-6">
+                        <div class="space-y-2 w-full">
+                            <h2 id="host-item-name" class="text-4xl sm:text-5xl font-black text-gray-900 tracking-tight break-keep">
+                                물품을 등록하고 경매를 시작하세요
+                            </h2>
+                            <p id="host-item-desc" class="text-lg sm:text-xl text-gray-600 bg-gray-50 px-6 py-3 rounded-2xl inline-block max-w-2xl">
+                                오른쪽 패널에서 물품명, 설명, 시작가를 입력할 수 있습니다.
+                            </p>
+                        </div>
+
+                        <div id="host-price-box" class="w-full max-w-xl bg-indigo-50 rounded-3xl p-8 border-2 border-indigo-200 transition-all">
+                            <p class="text-sm font-bold text-indigo-500 uppercase tracking-widest mb-2">현재 최고 입찰가</p>
+                            <div class="flex items-baseline justify-center space-x-2">
+                                <span id="host-current-price" class="text-6xl sm:text-7xl font-black text-indigo-700 tracking-tighter">0</span>
+                                <span class="text-3xl font-bold text-gray-700">은</span>
+                            </div>
+                            <div class="mt-4 inline-flex items-center space-x-2 bg-white px-5 py-2 rounded-full shadow-sm border border-indigo-100">
+                                <i data-lucide="crown" class="w-5 h-5 text-yellow-500"></i>
+                                <span class="text-gray-500 font-medium">최고 입찰자:</span>
+                                <span id="host-highest-bidder" class="text-xl font-black text-gray-900">없음</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 하단 경매 제어 버튼 -->
+                    <div class="bg-gray-50 px-6 py-4 border-t border-gray-200 flex flex-wrap justify-between items-center gap-3">
+                        <div class="flex items-center space-x-2">
+                            <button onclick="resetAuction()" class="px-4 py-2.5 bg-white border border-gray-300 hover:bg-gray-100 text-gray-700 font-bold rounded-xl transition flex items-center space-x-1 text-sm">
+                                <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
+                                <span>초기화</span>
+                            </button>
+                            <button id="btn-host-timer" onclick="startCountdown(10)" class="px-4 py-2.5 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-xl shadow transition flex items-center space-x-1 text-sm hidden">
+                                <i data-lucide="timer" class="w-4 h-4"></i>
+                                <span>10초 카운트</span>
+                            </button>
+                        </div>
+                        <div class="flex space-x-3">
+                            <button id="btn-host-start" onclick="startAuction()" class="px-8 py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-lg rounded-xl shadow-lg transition flex items-center space-x-2">
+                                <i data-lucide="play" class="w-5 h-5"></i>
+                                <span>경매 시작!</span>
+                            </button>
+                            <button id="btn-host-close" onclick="closeAuction()" class="px-8 py-3 bg-rose-600 hover:bg-rose-700 text-white font-black text-lg rounded-xl shadow-lg transition flex items-center space-x-2 hidden">
+                                <i data-lucide="gavel" class="w-5 h-5"></i>
+                                <span>마감 및 낙찰!</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 오른쪽: 물품 설정 및 실시간 입찰 로그 (1칸 차지) -->
+            <div class="flex flex-col space-y-6">
+                
+                <!-- 물품 등록 폼 -->
+                <div class="bg-white rounded-2xl shadow-lg p-5 border border-gray-100 space-y-4">
+                    <h3 class="text-lg font-bold text-gray-900 flex items-center space-x-2">
+                        <i data-lucide="package-plus" class="w-5 h-5 text-indigo-600"></i>
+                        <span>다음 경매 물품 설정</span>
+                    </h3>
+                    <div class="space-y-3">
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">물품 이름</label>
+                            <input type="text" id="host-input-name" placeholder="예: 쌤이 쏘는 메가커피 쿠폰" 
+                                class="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-medium focus:border-indigo-500 outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">물품 설명</label>
+                            <input type="text" id="host-input-desc" placeholder="예: 아메리카노 또는 원하는 음료 1잔" 
+                                class="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-medium focus:border-indigo-500 outline-none">
+                        </div>
+                        <div>
+                            <label class="block text-xs font-bold text-gray-500 mb-1">시작 가격 (은)</label>
+                            <input type="number" id="host-input-price" value="1" step="1"
+                                class="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm font-bold focus:border-indigo-500 outline-none">
+                        </div>
+                        <button onclick="updateItemDetails()" 
+                            class="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-sm rounded-xl transition">
+                            물품 정보 화면에 적용하기
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 실시간 입찰 로그 -->
+                <div class="bg-white rounded-2xl shadow-lg p-5 border border-gray-100 flex-grow flex flex-col max-h-[380px]">
+                    <h3 class="text-lg font-bold text-gray-900 flex items-center space-x-2 mb-3">
+                        <i data-lucide="history" class="w-5 h-5 text-indigo-600"></i>
+                        <span>실시간 입찰 기록</span>
+                    </h3>
+                    <div id="host-bid-history" class="flex-grow overflow-y-auto space-y-2 pr-1">
+                        <p class="text-sm text-gray-400 text-center py-8">아직 입찰 기록이 없습니다.</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 낙찰 축하 모달 (alert 대체용) -->
+    <div id="winner-modal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-center justify-center p-4 backdrop-blur-sm">
+        <div class="winner-modal bg-white rounded-3xl max-w-md w-full p-8 text-center space-y-6 shadow-2xl border-4 border-yellow-400">
+            <div class="text-6xl">🎉</div>
+            <div>
+                <p class="text-sm font-bold text-indigo-600 uppercase tracking-widest">낙찰을 축하합니다!</p>
+                <h2 id="modal-item-name" class="text-2xl font-black text-gray-900 mt-1">물품명</h2>
+            </div>
+            <div class="bg-yellow-50 rounded-2xl p-5 border border-yellow-200">
+                <p class="text-sm text-gray-600">최종 낙찰자</p>
+                <p id="modal-winner-name" class="text-3xl font-black text-gray-900 my-1">닉네임</p>
+                <p class="text-xl font-bold text-indigo-600"><span id="modal-final-price">0</span>은</p>
+            </div>
+            <button onclick="closeWinnerModal()" class="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-lg rounded-xl shadow-lg transition">
+                확인 (닫기)
+            </button>
+        </div>
+    </div>
+
+    <!-- 커스텀 알림 토스트 메시지 -->
+    <div id="toast" class="fixed bottom-5 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white px-6 py-3 rounded-full text-sm font-bold shadow-xl opacity-0 pointer-events-none transition-opacity duration-300 z-50">
+        알림 메시지
+    </div>
+
+    <!-- 선생님 모드 비밀번호 모달 -->
+    <div id="host-password-modal" class="fixed inset-0 bg-black/70 z-50 hidden flex items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-white rounded-2xl max-w-xs w-full p-6 text-center space-y-4 shadow-2xl border-2 border-indigo-200">
+            <div class="w-12 h-12 bg-indigo-100 rounded-full flex items-center justify-center mx-auto">
+                <i data-lucide="lock" class="w-6 h-6 text-indigo-600"></i>
+            </div>
+            <div>
+                <h3 class="text-lg font-bold text-gray-900">선생님 화면 잠금</h3>
+                <p class="text-xs text-gray-500 mt-1">비밀번호를 입력하세요 (기본: 1234)</p>
+            </div>
+            <input type="password" id="input-host-password" placeholder="비밀번호 입력" maxlength="10"
+                class="w-full px-3 py-2.5 text-center text-lg font-bold border-2 border-gray-200 rounded-xl focus:border-indigo-500 outline-none"
+                onkeypress="if(event.key==='Enter') verifyHostPassword()">
+            <p id="host-password-error" class="text-xs text-red-500 font-bold min-h-[1rem]"></p>
+            <div class="grid grid-cols-2 gap-2">
+                <button onclick="closeHostPasswordModal()" class="py-2.5 bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold rounded-xl text-sm transition">
+                    취소
+                </button>
+                <button onclick="verifyHostPassword()" class="py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-sm transition">
+                    확인
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Firebase SDK (실시간 동기화) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, onSnapshot, updateDoc } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // 아이콘 초기화
+        lucide.createIcons();
+
+        // 환경 변수에서 Firebase 설정 가져오기
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'class-auction-app';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {
+            apiKey: "AIzaSyBXR8_XJxoFg0Yql8wD1SytHc9Uhnxp-K0",
+            authDomain: "classhy.firebaseapp.com",
+            projectId: "classhy",
+            storageBucket: "classhy.firebasestorage.app",
+            messagingSenderId: "939959851209",
+            appId: "1:939959851209:web:f6e9eededa0071dbd01518",
+            measurementId: "G-J4850D5JBG"
+        };
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        let db, auth, auctionDocRef;
+        let currentUser = null;
+        let myNickname = "";
+        let isSoundEnabled = true;
+        let timerInterval = null;
+        let localRemainingSec = 0;
+        let synth = null;
+        const HOST_PASSWORD = "1111"; // 선생님 화면 비밀번호 (원하는 번호로 변경 가능)
+        let isHostUnlocked = false;
+        function ensureAudio() {
+            if (!synth && typeof Tone !== 'undefined') {
+                synth = new Tone.PolySynth(Tone.Synth).toDestination();
+            }
+            if (typeof Tone !== 'undefined' && Tone.context.state !== 'running') {
+                Tone.start();
+            }
+        }
+
+        function playBidSound() {
+            if (!isSoundEnabled) return;
+            try {
+                ensureAudio();
+                synth.triggerAttackRelease("E5", "16n");
+                setTimeout(() => synth.triggerAttackRelease("A5", "8n"), 70);
+            } catch (e) {}
+        }
+
+        function playTickSound() {
+            if (!isSoundEnabled) return;
+            try {
+                ensureAudio();
+                synth.triggerAttackRelease("C6", "32n");
+            } catch (e) {}
+        }
+
+        function playWinSound() {
+            if (!isSoundEnabled) return;
+            try {
+                ensureAudio();
+                const now = Tone.now();
+                synth.triggerAttackRelease("C5", "8n", now);
+                synth.triggerAttackRelease("E5", "8n", now + 0.12);
+                synth.triggerAttackRelease("G5", "8n", now + 0.24);
+                synth.triggerAttackRelease("C6", "2n", now + 0.36);
+            } catch (e) {}
+        }
+
+        window.toggleSound = () => {
+            isSoundEnabled = !isSoundEnabled;
+            document.getElementById('sound-icon').innerText = isSoundEnabled ? '🔊' : '🔇';
+            document.getElementById('sound-text').innerText = isSoundEnabled ? '효과음 켜짐' : '효과음 꺼짐';
+            if (isSoundEnabled) playBidSound();
+        };
+        
+        // 현재 경매 상태 로컬 캐시
+        let auctionState = {
+            itemName: "경매 대기 중...",
+            itemDesc: "선생님이 물품을 등록하고 있습니다.",
+            startPrice: 1,
+            currentPrice: 1,
+            highestBidder: "없음",
+            status: "waiting", // 'waiting', 'active', 'closed'
+            history: [],
+            timerEndTime: null,
+            lastUpdated: Date.now()
+        };
+
+        // 초기화 및 인증
+        async function initApp() {
+            if (!firebaseConfig) {
+                console.warn("Firebase 설정이 없어 로컬 데모 모드로 동작합니다.");
+                renderAll();
+                return;
+            }
+
+            try {
+                const app = initializeApp(firebaseConfig);
+                db = getFirestore(app);
+
+                // 브라우저 추적 방지(Edge 등)로 익명 로그인이 막혀도
+                // 실시간 동기화가 작동하도록 바로 공용 경매 문서에 연결합니다.
+                try {
+                    auth = getAuth(app);
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(auth, initialAuthToken);
+                    } else {
+                        await signInAnonymously(auth);
+                    }
+                    currentUser = auth.currentUser;
+                } catch (authErr) {
+                    console.warn("익명 로그인 생략 (추적 방지 등):", authErr);
+                }
+
+                // 공용 경매 문서 경로 설정 (RULE 1 준수)
+                auctionDocRef = doc(db, 'artifacts', appId, 'public', 'data', 'auction', 'current');
+
+                // 실시간 리스너 연결
+                onSnapshot(auctionDocRef, (snapshot) => {
+                    if (snapshot.exists()) {
+                        const data = snapshot.data();
+                        const prevPrice = auctionState.currentPrice;
+                        const prevStatus = auctionState.status;
+                        
+                        auctionState = data;
+                        // 가격이 올랐으면 반짝이는 효과 및 효과음
+                        if (data.currentPrice > prevPrice && data.status === 'active') {
+                            triggerFlashEffect();
+                            playBidSound();
+                        }
+                        // 방금 마감되었으면 낙찰 모달 표시 및 팡파레 효과음
+                        if (data.status === 'closed' && prevStatus === 'active') {
+                            showWinnerModal();
+                            playWinSound();
+                        }
+                        renderAll();
+                    } else {
+                        // 문서가 없으면 기본값 생성
+                        setDoc(auctionDocRef, auctionState);
+                        renderAll();
+                    }
+                }, (error) => {
+                    console.error("실시간 동기화 오류:", error);
+                });
+
+                const statusBar = document.getElementById('status-bar');
+                statusBar.classList.remove('hidden');
+                setTimeout(() => statusBar.classList.add('hidden'), 3000);
+
+            } catch (err) {
+                console.error("초기화 실패:", err);
+                showToast("서버 연결에 실패했습니다. 새로고침 해주세요.");
+            }
+        }
+
+        // 화면 전체 렌더링
+        function renderAll() {
+            // 숫자 포맷 (콤마)
+            const fmt = (num) => Number(num || 0).toLocaleString('ko-KR');
+
+            // ----- 학생 화면 업데이트 -----
+            document.getElementById('student-item-name').innerText = auctionState.itemName;
+            document.getElementById('student-item-desc').innerText = auctionState.itemDesc;
+            document.getElementById('student-start-price').innerText = fmt(auctionState.startPrice);
+            document.getElementById('student-current-price').innerText = fmt(auctionState.currentPrice);
+            document.getElementById('student-highest-bidder').innerText = auctionState.highestBidder;
+
+            const sBadge = document.getElementById('student-status-badge');
+            const sControls = document.getElementById('student-bidding-controls');
+            
+            if (auctionState.status === 'waiting') {
+                sBadge.innerText = "대기 중";
+                sBadge.className = "text-xs font-bold px-2.5 py-0.5 rounded-full bg-gray-500 text-white";
+                sControls.classList.add('opacity-50', 'pointer-events-none');
+            } else if (auctionState.status === 'active') {
+                sBadge.innerText = "경매 진행 중";
+                sBadge.className = "text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-500 text-white animate-pulse";
+                sControls.classList.remove('opacity-50', 'pointer-events-none');
+            } else {
+                sBadge.innerText = "경매 마감";
+                sBadge.className = "text-xs font-bold px-2.5 py-0.5 rounded-full bg-rose-500 text-white";
+                sControls.classList.add('opacity-50', 'pointer-events-none');
+            }
+
+            // ----- 선생님 화면 업데이트 -----
+            document.getElementById('host-item-name').innerText = auctionState.itemName;
+            document.getElementById('host-item-desc').innerText = auctionState.itemDesc;
+            document.getElementById('host-start-price').innerText = fmt(auctionState.startPrice);
+            document.getElementById('host-current-price').innerText = fmt(auctionState.currentPrice);
+            document.getElementById('host-highest-bidder').innerText = auctionState.highestBidder;
+
+            const hBadge = document.getElementById('host-status-badge');
+            const btnStart = document.getElementById('btn-host-start');
+            const btnClose = document.getElementById('btn-host-close');
+            const btnTimer = document.getElementById('btn-host-timer');
+
+            if (auctionState.status === 'waiting') {
+                hBadge.innerText = "대기 중";
+                hBadge.className = "px-4 py-1 rounded-full text-sm font-black bg-gray-600 text-white";
+                btnStart.classList.remove('hidden');
+                btnClose.classList.add('hidden');
+                btnTimer.classList.add('hidden');
+            } else if (auctionState.status === 'active') {
+                hBadge.innerText = "입찰 진행 중!";
+                hBadge.className = "px-4 py-1 rounded-full text-sm font-black bg-emerald-500 text-white animate-pulse";
+                btnStart.classList.add('hidden');
+                btnClose.classList.remove('hidden');
+                btnTimer.classList.remove('hidden');
+            } else {
+                hBadge.innerText = "낙찰 완료 (마감)";
+                hBadge.className = "px-4 py-1 rounded-full text-sm font-black bg-rose-500 text-white";
+                btnStart.classList.remove('hidden');
+                btnStart.innerHTML = `<i data-lucide="play" class="w-5 h-5"></i><span>새 경매 시작</span>`;
+                btnClose.classList.add('hidden');
+                btnTimer.classList.add('hidden');
+            }
+
+            // 타이머 동기화
+            syncTimerUI();
+
+            // 입찰 기록 렌더링
+            const historyBox = document.getElementById('host-bid-history');
+            const history = auctionState.history || [];
+            if (history.length === 0) {
+                historyBox.innerHTML = `<p class="text-sm text-gray-400 text-center py-8">아직 입찰 기록이 없습니다.</p>`;
+            } else {
+                historyBox.innerHTML = history.map((item, idx) => `
+                    <div class="flex justify-between items-center p-2.5 rounded-xl ${idx === 0 ? 'bg-indigo-50 border border-indigo-200' : 'bg-gray-50'}">
+                        <div class="flex items-center space-x-2">
+                            <span class="text-xs font-bold ${idx === 0 ? 'text-indigo-600' : 'text-gray-400'}">${idx === 0 ? '👑' : (history.length - idx)}</span>
+                            <span class="font-bold text-gray-800 text-sm">${item.bidder}</span>
+                        </div>
+                        <div class="text-right">
+                            <span class="font-black text-indigo-700 text-sm">${fmt(item.price)}은</span>
+                            <span class="block text-[10px] text-gray-400">${item.time}</span>
+                        </div>
+                    </div>
+                `).join('');
+            }
+            lucide.createIcons();
+        }
+
+        // Firestore 데이터 업데이트 헬퍼
+        async function saveState(updates) {
+            // 1. 서버 응답을 기다리지 않고 내 화면부터 즉시 반영
+            Object.assign(auctionState, updates);
+            renderAll();
+
+            if (!auctionDocRef) {
+                return;
+            }
+            try {
+                await setDoc(auctionDocRef, {
+                    ...updates,
+                    lastUpdated: Date.now()
+                }, { merge: true });
+            } catch (e) {
+                console.error("업데이트 실패:", e);
+                showToast("서버 저장 오류: " + (e.code || e.message));
+            }
+        }
+
+        // 반짝임 효과
+        function triggerFlashEffect() {
+            const sBox = document.getElementById('student-price-box');
+            const hBox = document.getElementById('host-price-box');
+            sBox.classList.remove('bid-flash');
+            hBox.classList.remove('bid-flash');
+            void sBox.offsetWidth; // reflow
+            sBox.classList.add('bid-flash');
+            hBox.classList.add('bid-flash');
+        }
+
+        // 타이머 UI 업데이트 및 카운트다운 처리
+        function syncTimerUI() {
+            const sTimerBox = document.getElementById('student-timer-display');
+            const hTimerBox = document.getElementById('host-timer-display');
+            const sTimerSec = document.getElementById('student-timer-sec');
+            const hTimerSec = document.getElementById('host-timer-sec');
+
+            if (timerInterval) {
+                clearInterval(timerInterval);
+                timerInterval = null;
+            }
+
+            if (!auctionState.timerEndTime || auctionState.status !== 'active') {
+                sTimerBox.classList.add('hidden');
+                hTimerBox.classList.add('hidden');
+                return;
+            }
+
+            const updateDisplay = () => {
+                const diff = Math.ceil((auctionState.timerEndTime - Date.now()) / 1000);
+                if (diff <= 0) {
+                    sTimerSec.innerText = "0";
+                    hTimerSec.innerText = "0";
+                    clearInterval(timerInterval);
+                    timerInterval = null;
+                    return;
+                }
+                if (diff !== localRemainingSec && diff <= 5) {
+                    playTickSound();
+                }
+                localRemainingSec = diff;
+                sTimerSec.innerText = diff;
+                hTimerSec.innerText = diff;
+                sTimerBox.classList.remove('hidden');
+                hTimerBox.classList.remove('hidden');
+            };
+
+            updateDisplay();
+            timerInterval = setInterval(updateDisplay, 250);
+        }
+
+        // 토스트 알림
+        function showToast(msg) {
+            const toast = document.getElementById('toast');
+            toast.innerText = msg;
+            toast.classList.remove('opacity-0');
+            setTimeout(() => toast.classList.add('opacity-0'), 2500);
+        }
+
+        // ----- 전역 함수 노출 (HTML onclick 연결) -----
+        window.switchMode = (mode) => {
+            if (mode === 'host' && !isHostUnlocked) {
+                document.getElementById('input-host-password').value = "";
+                document.getElementById('host-password-error').innerText = "";
+                document.getElementById('host-password-modal').classList.remove('hidden');
+                setTimeout(() => document.getElementById('input-host-password').focus(), 100);
+                return;
+            }
+            applySwitchMode(mode);
+        };
+
+        function applySwitchMode(mode) {
+            const btnStudent = document.getElementById('btn-mode-student');
+            const btnHost = document.getElementById('btn-mode-host');
+            const viewStudent = document.getElementById('view-student');
+            const viewHost = document.getElementById('view-host');
+
+            if (mode === 'student') {
+                viewStudent.classList.remove('hidden');
+                viewHost.classList.add('hidden');
+                btnStudent.className = "px-3 py-1.5 rounded-md transition-colors bg-white text-indigo-700 shadow-sm";
+                btnHost.className = "px-3 py-1.5 rounded-md transition-colors text-indigo-200 hover:text-white";
+            } else {
+                viewStudent.classList.add('hidden');
+                viewHost.classList.remove('hidden');
+                btnHost.className = "px-3 py-1.5 rounded-md transition-colors bg-white text-indigo-700 shadow-sm";
+                btnStudent.className = "px-3 py-1.5 rounded-md transition-colors text-indigo-200 hover:text-white";
+            }
+        }
+
+        window.verifyHostPassword = () => {
+            const input = document.getElementById('input-host-password').value;
+            const errBox = document.getElementById('host-password-error');
+            if (input === HOST_PASSWORD) {
+                isHostUnlocked = true;
+                document.getElementById('host-password-modal').classList.add('hidden');
+                applySwitchMode('host');
+                showToast("선생님 화면이 열렸습니다.");
+            } else {
+                errBox.innerText = "비밀번호가 틀렸습니다.";
+                document.getElementById('input-host-password').value = "";
+            }
+        };
+
+        window.closeHostPasswordModal = () => {
+            document.getElementById('host-password-modal').classList.add('hidden');
+        };
+
+        window.enterAsStudent = () => {
+            const input = document.getElementById('input-nickname').value.trim();
+            if (!input) {
+                showToast("닉네임을 입력해주세요!");
+                return;
+            }
+            myNickname = input;
+            document.getElementById('display-my-nickname').innerText = myNickname;
+            document.getElementById('student-login').classList.add('hidden');
+            document.getElementById('student-auction').classList.remove('hidden');
+            showToast(`${myNickname}님 환영합니다!`);
+        };
+
+        window.changeNickname = () => {
+            document.getElementById('student-login').classList.remove('hidden');
+            document.getElementById('student-auction').classList.add('hidden');
+        };
+
+        // 입찰 처리 공통 함수
+        async function submitBid(newPrice) {
+            const errBox = document.getElementById('student-error-msg');
+            errBox.innerText = "";
+
+            if (auctionState.status !== 'active') {
+                errBox.innerText = "현재 경매 진행 중이 아닙니다.";
+                return;
+            }
+            if (!myNickname) {
+                showToast("먼저 닉네임으로 입장해주세요.");
+                return;
+            }
+            if (isNaN(newPrice) || newPrice <= auctionState.currentPrice) {
+                errBox.innerText = `현재 최고가(${auctionState.currentPrice.toLocaleString()}은)보다 높은 금액을 입찰하세요!`;
+                return;
+            }
+
+            const now = new Date();
+            const timeStr = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}:${String(now.getSeconds()).padStart(2,'0')}`;
+            
+            const newHistory = [
+                { bidder: myNickname, price: newPrice, time: timeStr },
+                ...(auctionState.history || [])
+            ].slice(0, 20); // 최근 20개만 유지
+
+            await saveState({
+                currentPrice: newPrice,
+                highestBidder: myNickname,
+                history: newHistory
+            });
+
+            playBidSound();
+            document.getElementById('input-custom-bid').value = "";
+            showToast(`${newPrice.toLocaleString()}은 입찰 완료!`);
+        }
+
+        window.placeQuickBid = (increment) => {
+            const nextPrice = Number(auctionState.currentPrice || 0) + increment;
+            submitBid(nextPrice);
+        };
+
+        window.placeCustomBid = () => {
+            const val = parseInt(document.getElementById('input-custom-bid').value, 10);
+            submitBid(val);
+        };
+
+        // 선생님 제어 함수들
+        window.updateItemDetails = async () => {
+            const name = document.getElementById('host-input-name').value.trim();
+            const desc = document.getElementById('host-input-desc').value.trim();
+            const price = parseInt(document.getElementById('host-input-price').value, 10) || 1;
+
+            if (!name) {
+                showToast("물품 이름을 입력해주세요.");
+                return;
+            }
+
+            await saveState({
+                itemName: name,
+                itemDesc: desc || "설명이 없습니다.",
+                startPrice: price,
+                currentPrice: price,
+                highestBidder: "없음",
+                status: "waiting",
+                history: []
+            });
+            showToast("물품 정보가 적용되었습니다.");
+        };
+
+        window.startAuction = async () => {
+            ensureAudio();
+            await saveState({
+                status: "active",
+                currentPrice: auctionState.startPrice,
+                highestBidder: "없음",
+                history: [],
+                timerEndTime: null
+            });
+            showToast("경매가 시작되었습니다!");
+        };
+
+        window.startCountdown = async (seconds) => {
+            ensureAudio();
+            const endTime = Date.now() + (seconds * 1000);
+            await saveState({ timerEndTime: endTime });
+            showToast(`${seconds}초 카운트다운 시작!`);
+        };
+
+        window.closeAuction = async () => {
+            await saveState({ status: "closed", timerEndTime: null });
+            playWinSound();
+            showWinnerModal();
+        };
+
+        window.resetAuction = async () => {
+            await saveState({
+                status: "waiting",
+                currentPrice: auctionState.startPrice,
+                highestBidder: "없음",
+                history: [],
+                timerEndTime: null
+            });
+            showToast("경매가 초기화되었습니다.");
+        };
+
+        window.showWinnerModal = () => {
+            document.getElementById('modal-item-name').innerText = auctionState.itemName;
+            document.getElementById('modal-winner-name').innerText = auctionState.highestBidder === "없음" ? "유찰 (입찰자 없음)" : auctionState.highestBidder;
+            document.getElementById('modal-final-price').innerText = Number(auctionState.currentPrice || 0).toLocaleString('ko-KR');
+            document.getElementById('winner-modal').classList.remove('hidden');
+        };
+
+        window.closeWinnerModal = () => {
+            document.getElementById('winner-modal').classList.add('hidden');
+        };
+
+        // 앱 시작
+        initApp();
+    </script>
+</body>
+</html>
